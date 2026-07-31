@@ -1,0 +1,813 @@
+import tkinter as tk
+import json
+import os
+import sys
+import time
+from datetime import datetime, date, timedelta
+
+BG = "#12121a"
+SIDE_BG = "#1a1a26"
+CARD_BG = "#22222e"
+ACCENT = "#4FC3F7"
+GREEN = "#43A047"
+RED = "#E53935"
+ORANGE = "#FB8C00"
+PURPLE = "#AB47BC"
+TEXT = "#EAEAEA"
+DIM = "#9aa0a6"
+DARK_BTN = "#33333f"
+GOLD = "#FFD600"
+
+if getattr(sys, "frozen", False):
+    BASE = os.path.dirname(sys.executable)
+else:
+    BASE = os.path.dirname(os.path.abspath(__file__))
+DATA_FILE = os.path.join(BASE, "prepa_data.json")
+
+
+def default_data():
+    return {
+        "last_reset": str(date.today()),
+        "prayers": {"Fajr": False, "Dhuhr": False, "Asr": False, "Maghrib": False, "Isha": False},
+        "subjects": {"Maths": 0, "Physics": 0, "Chemistry": 0, "French": 0, "Philosophy": 0, "English": 0, "SI": 0},
+        "gym_schedule": {"Monday": "Pull", "Tuesday": "Push", "Wednesday": "Legs", "Thursday": "Pull", "Friday": "Push", "Saturday": "Legs", "Sunday": "Running"},
+        "gym_done_today": False,
+        "gym_weekly_done": [],
+        "books": [
+            {"title": "Thus Spoke Zarathustra", "total": 352, "read": 0},
+            {"title": "Beyond Good and Evil", "total": 240, "read": 0},
+            {"title": "The Birth of Tragedy", "total": 143, "read": 0}
+        ],
+        "french_theme": "Set your theme of the year",
+        "french_topics": ["Urban Architecture", "Social Inequalities", "Migration and Identity", "Modernisation", "Urban Poetry", "Political Engagement", "Environmental Issues"],
+        "french_done": [],
+        "study_minutes_today": 0,
+        "money": {
+            "balance": 0,
+            "monthly_budget": 500,
+            "savings_goal": 1000,
+            "savings_current": 0,
+            "transactions": []
+        },
+        "journal": [],
+        "concours": {
+            "Mines": "2026-04-20",
+            "CCP": "2026-05-08",
+            "X (Polytechnique)": "2026-05-04"
+        },
+        "sleep_today": 0,
+        "sleep_history": [],
+        "water_today": 0,
+        "water_goal": 8,
+        "todos": [],
+        "weekly_history": []
+    }
+
+
+def load_data():
+    if os.path.exists(DATA_FILE):
+        try:
+            with open(DATA_FILE, "r") as f:
+                d = json.load(f)
+            fresh = default_data()
+            for key in fresh:
+                if key not in d:
+                    d[key] = fresh[key]
+            if d.get("last_reset") != str(date.today()):
+                today_record = {
+                    "date": d.get("last_reset", str(date.today())),
+                    "prayers": sum(1 for v in d["prayers"].values() if v),
+                    "study": d.get("study_minutes_today", 0),
+                    "gym": d.get("gym_done_today", False),
+                    "water": d.get("water_today", 0),
+                    "sleep": d.get("sleep_today", 0)
+                }
+                if "weekly_history" not in d:
+                    d["weekly_history"] = []
+                d["weekly_history"].append(today_record)
+                if len(d["weekly_history"]) > 30:
+                    d["weekly_history"] = d["weekly_history"][-30:]
+                d["prayers"] = fresh["prayers"]
+                d["gym_done_today"] = False
+                d["study_minutes_today"] = 0
+                d["water_today"] = 0
+                d["sleep_today"] = 0
+                d["todos"] = [t for t in d.get("todos", []) if not t.get("done", False)]
+                d["last_reset"] = str(date.today())
+                save_data(d)
+            return d
+        except:
+            pass
+    d = default_data()
+    save_data(d)
+    return d
+
+
+def save_data(d):
+    try:
+        with open(DATA_FILE, "w") as f:
+            json.dump(d, f, indent=2)
+    except:
+        pass
+
+
+data = load_data()
+timer_start = [None]
+timer_seconds = [0]
+current_subject = ["Maths"]
+current_page = ["dashboard"]
+timer_label_ref = [None]
+theme_entry_ref = [None]
+book_entries = []
+
+root = tk.Tk()
+root.title("Prepa MP Organiser")
+root.geometry("1100x720")
+root.configure(bg=BG)
+
+
+def clear_content():
+    for w in content.winfo_children():
+        w.destroy()
+
+
+def update_score():
+    score = sum(1 for v in data["prayers"].values() if v)
+    total = 5
+    if data["gym_done_today"]:
+        score += 1
+    total += 1
+    score += min(data["study_minutes_today"] // 60, 4)
+    total += 4
+    if data["water_today"] >= data.get("water_goal", 8):
+        score += 1
+    total += 1
+    if data.get("sleep_today", 0) >= 7:
+        score += 1
+    total += 1
+    try:
+        score_label.configure(text="Score\n" + str(int(100 * score / total)) + "%")
+    except:
+        pass
+
+
+def go(page):
+    current_page[0] = page
+    clear_content()
+    for k, b in nav_buttons.items():
+        if k == page:
+            b.configure(fg=ACCENT, bg="#252533")
+        else:
+            b.configure(fg=TEXT, bg=SIDE_BG)
+    pages = {
+        "dashboard": show_dashboard,
+        "prayers": show_prayers,
+        "study": show_study,
+        "gym": show_gym,
+        "books": show_books,
+        "french": show_french,
+        "money": show_money,
+        "journal": show_journal,
+        "countdown": show_countdown,
+        "sleep": show_sleep,
+        "water": show_water,
+        "todo": show_todo,
+        "weekly": show_weekly
+    }
+    if page in pages:
+        pages[page]()
+    update_score()
+
+
+def make_scroll(parent):
+    canvas = tk.Canvas(parent, bg=BG, bd=0, highlightthickness=0)
+    sb = tk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+    canvas.configure(yscrollcommand=sb.set)
+    sb.pack(side="right", fill="y")
+    canvas.pack(side="left", fill="both", expand=True)
+    frame = tk.Frame(canvas, bg=BG)
+    win = canvas.create_window((0, 0), window=frame, anchor="nw")
+    frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+    canvas.bind("<Configure>", lambda e: canvas.itemconfig(win, width=e.width))
+    return frame
+
+
+def card(parent):
+    c = tk.Frame(parent, bg=CARD_BG)
+    c.pack(fill="x", padx=20, pady=6)
+    return c
+
+
+def days_until(date_str):
+    try:
+        target = datetime.strptime(date_str, "%Y-%m-%d").date()
+        diff = (target - date.today()).days
+        return diff
+    except:
+        return 0
+
+
+def show_dashboard():
+    f = make_scroll(content)
+    tk.Label(f, text="Dashboard", font=("Segoe UI", 22, "bold"), fg=TEXT, bg=BG).pack(pady=(18, 10), padx=20, anchor="w")
+
+    c = card(f)
+    tk.Label(c, text="Concours Countdown", font=("Segoe UI", 13, "bold"), fg=GOLD, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 6))
+    for name, dt in data.get("concours", {}).items():
+        days = days_until(dt)
+        color = RED if days < 30 else ORANGE if days < 90 else GREEN
+        tk.Label(c, text=name + ": " + str(days) + " days left", font=("Segoe UI", 12, "bold"), fg=color, bg=CARD_BG).pack(anchor="w", padx=14, pady=2)
+    tk.Label(c, text="", bg=CARD_BG).pack(pady=4)
+
+    c2 = card(f)
+    tk.Label(c2, text="Prayers Today", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=10)
+    row = tk.Frame(c2, bg=CARD_BG)
+    row.pack(padx=14, pady=8)
+    for p, done in data["prayers"].items():
+        tk.Label(row, text=p, font=("Segoe UI", 10, "bold"), bg=GREEN if done else "#3a3a46", fg="white", padx=10, pady=5).pack(side="left", padx=4)
+
+    c3 = card(f)
+    day = datetime.now().strftime("%A")
+    wk = data["gym_schedule"].get(day, "Rest")
+    tk.Label(c3, text="Today Workout: " + wk, font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=10)
+    tk.Label(c3, text="Done" if data["gym_done_today"] else "Pending", font=("Segoe UI", 11), fg=GREEN if data["gym_done_today"] else ORANGE, bg=CARD_BG).pack(anchor="w", padx=14, pady=(0, 10))
+
+    c4 = card(f)
+    tk.Label(c4, text="Study: " + str(data["study_minutes_today"]) + " min | Water: " + str(data["water_today"]) + "/" + str(data["water_goal"]) + " | Sleep: " + str(data["sleep_today"]) + "h", font=("Segoe UI", 12), fg=ACCENT, bg=CARD_BG).pack(anchor="w", padx=14, pady=12)
+
+    c5 = card(f)
+    bal = data["money"]["balance"]
+    tk.Label(c5, text="Balance: " + str(bal) + " DH", font=("Segoe UI", 13, "bold"), fg=GOLD, bg=CARD_BG).pack(anchor="w", padx=14, pady=12)
+
+    c6 = tk.Frame(f, bg="#1a237e")
+    c6.pack(fill="x", padx=20, pady=14)
+    tk.Label(c6, text='"He who has a why to live can bear almost any how." - Nietzsche', font=("Segoe UI", 11, "italic"), fg="#E3F2FD", bg="#1a237e").pack(padx=18, pady=16)
+
+
+def show_prayers():
+    f = make_scroll(content)
+    tk.Label(f, text="Daily Prayers", font=("Segoe UI", 22, "bold"), fg=TEXT, bg=BG).pack(pady=20, padx=20, anchor="w")
+    for p in ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"]:
+        done = data["prayers"][p]
+        row = tk.Frame(f, bg=CARD_BG)
+        row.pack(fill="x", padx=20, pady=4)
+        tk.Label(row, text=p, font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(side="left", padx=14, pady=10)
+        tk.Button(row, text="Done" if done else "Mark Done", command=lambda p=p: toggle_prayer(p), bg=GREEN if done else DARK_BTN, fg=TEXT, bd=0, padx=14, pady=6, font=("Segoe UI", 11, "bold"), cursor="hand2").pack(side="right", padx=14, pady=8)
+    tk.Button(f, text="Reset All", command=reset_prayers, bg=RED, fg=TEXT, bd=0, padx=14, pady=8, font=("Segoe UI", 11, "bold"), cursor="hand2").pack(pady=20)
+
+
+def toggle_prayer(p):
+    data["prayers"][p] = not data["prayers"][p]
+    save_data(data)
+    go("prayers")
+
+
+def reset_prayers():
+    for p in data["prayers"]:
+        data["prayers"][p] = False
+    save_data(data)
+    go("prayers")
+
+
+def show_study():
+    f = make_scroll(content)
+    tk.Label(f, text="Study Tracker", font=("Segoe UI", 22, "bold"), fg=TEXT, bg=BG).pack(pady=20, padx=20, anchor="w")
+    c = card(f)
+    tk.Label(c, text="Session Timer", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=10)
+    cur = timer_seconds[0]
+    if timer_start[0] is not None:
+        cur = int(time.time() - timer_start[0]) + timer_seconds[0]
+    h = cur // 3600
+    m = (cur % 3600) // 60
+    s = cur % 60
+    lbl = tk.Label(c, text=str(h).zfill(2) + ":" + str(m).zfill(2) + ":" + str(s).zfill(2), font=("Segoe UI", 34, "bold"), fg=ACCENT, bg=CARD_BG)
+    lbl.pack(pady=6)
+    timer_label_ref[0] = lbl
+    ctrl = tk.Frame(c, bg=CARD_BG)
+    ctrl.pack(pady=10)
+    tk.Label(ctrl, text="Subject:", font=("Segoe UI", 11), fg=TEXT, bg=CARD_BG).pack(side="left", padx=6)
+    var = tk.StringVar()
+    var.set(current_subject[0])
+    om = tk.OptionMenu(ctrl, var, *list(data["subjects"].keys()), command=lambda v: current_subject.__setitem__(0, v))
+    om.configure(bg=DARK_BTN, fg=TEXT, activebackground=DARK_BTN, activeforeground=TEXT, font=("Segoe UI", 11), bd=0)
+    om.pack(side="left", padx=6)
+    tk.Button(ctrl, text="Start", command=start_timer, bg=GREEN, fg=TEXT, bd=0, padx=14, pady=6, font=("Segoe UI", 11, "bold"), cursor="hand2").pack(side="left", padx=6)
+    tk.Button(ctrl, text="Stop and Save", command=stop_timer, bg=RED, fg=TEXT, bd=0, padx=14, pady=6, font=("Segoe UI", 11, "bold"), cursor="hand2").pack(side="left", padx=6)
+    c2 = card(f)
+    tk.Label(c2, text="Total Per Subject", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=10)
+    for subj, mins in data["subjects"].items():
+        r = tk.Frame(c2, bg=CARD_BG)
+        r.pack(fill="x", padx=14, pady=3)
+        tk.Label(r, text=subj, font=("Segoe UI", 11), fg=TEXT, bg=CARD_BG, width=14, anchor="w").pack(side="left")
+        tk.Label(r, text=str(mins) + " min", font=("Segoe UI", 11, "bold"), fg=ACCENT, bg=CARD_BG).pack(side="left")
+
+
+def start_timer():
+    if timer_start[0] is None:
+        timer_start[0] = time.time()
+
+
+def stop_timer():
+    if timer_start[0] is not None:
+        timer_seconds[0] += int(time.time() - timer_start[0])
+        timer_start[0] = None
+    mins = timer_seconds[0] // 60
+    data["subjects"][current_subject[0]] += mins
+    data["study_minutes_today"] += mins
+    timer_seconds[0] = 0
+    save_data(data)
+    go("study")
+
+
+def tick():
+    try:
+        if timer_start[0] is not None and current_page[0] == "study" and timer_label_ref[0] is not None:
+            elapsed = int(time.time() - timer_start[0]) + timer_seconds[0]
+            h = elapsed // 3600
+            m = (elapsed % 3600) // 60
+            s = elapsed % 60
+            timer_label_ref[0].configure(text=str(h).zfill(2) + ":" + str(m).zfill(2) + ":" + str(s).zfill(2))
+    except:
+        pass
+    try:
+        root.after(1000, tick)
+    except:
+        pass
+
+
+def show_gym():
+    f = make_scroll(content)
+    tk.Label(f, text="Gym Tracker", font=("Segoe UI", 22, "bold"), fg=TEXT, bg=BG).pack(pady=20, padx=20, anchor="w")
+    day = datetime.now().strftime("%A")
+    c = card(f)
+    tk.Label(c, text="Weekly Schedule", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=10)
+    for d, w in data["gym_schedule"].items():
+        r = tk.Frame(c, bg=CARD_BG)
+        r.pack(fill="x", padx=14, pady=3)
+        mark = ">> " if d == day else "   "
+        tk.Label(r, text=mark + d, font=("Segoe UI", 11, "bold" if d == day else "normal"), fg=TEXT, bg=CARD_BG, width=16, anchor="w").pack(side="left")
+        tk.Label(r, text=w, font=("Segoe UI", 11, "bold"), fg=ACCENT, bg=CARD_BG).pack(side="left")
+        if d in data["gym_weekly_done"]:
+            tk.Label(r, text="DONE", font=("Segoe UI", 10, "bold"), fg=GREEN, bg=CARD_BG).pack(side="right", padx=14)
+    c2 = card(f)
+    wk = data["gym_schedule"].get(day, "Rest")
+    tk.Label(c2, text="Today: " + wk, font=("Segoe UI", 13, "bold"), fg=ACCENT, bg=CARD_BG).pack(anchor="w", padx=14, pady=10)
+    guide = {"Pull": "Deadlift, Pull-ups, Rows, Face Pulls, Curls", "Push": "Bench, OHP, Incline DB, Dips, Lateral Raises", "Legs": "Squats, RDL, Leg Press, Lunges, Calves", "Running": "Warm up, Run 30-45 min, Cool down, Stretch"}
+    tk.Label(c2, text=guide.get(wk, "Rest day"), font=("Segoe UI", 10), fg=DIM, bg=CARD_BG).pack(anchor="w", padx=14, pady=(0, 6))
+    tk.Button(c2, text="Completed!" if data["gym_done_today"] else "Mark Today Done", command=mark_gym, bg=GREEN, fg=TEXT, bd=0, padx=14, pady=8, font=("Segoe UI", 11, "bold"), cursor="hand2").pack(pady=12)
+
+
+def mark_gym():
+    day = datetime.now().strftime("%A")
+    data["gym_done_today"] = True
+    if day not in data["gym_weekly_done"]:
+        data["gym_weekly_done"].append(day)
+    save_data(data)
+    go("gym")
+
+
+def show_books():
+    global book_entries
+    book_entries = []
+    f = make_scroll(content)
+    tk.Label(f, text="Reading Tracker", font=("Segoe UI", 22, "bold"), fg=TEXT, bg=BG).pack(pady=20, padx=20, anchor="w")
+    for i, book in enumerate(data["books"]):
+        c = card(f)
+        tk.Label(c, text=book["title"], font=("Segoe UI", 12, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 4))
+        pct = int(100 * book["read"] / book["total"]) if book["total"] else 0
+        tk.Label(c, text=str(book["read"]) + " / " + str(book["total"]) + " pages (" + str(pct) + "%)", font=("Segoe UI", 10), fg=DIM, bg=CARD_BG).pack(anchor="w", padx=14)
+        r = tk.Frame(c, bg=CARD_BG)
+        r.pack(anchor="w", padx=14, pady=8)
+        tk.Label(r, text="Pages:", font=("Segoe UI", 10), fg=TEXT, bg=CARD_BG).pack(side="left")
+        e = tk.Entry(r, width=8, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+        e.pack(side="left", padx=6)
+        book_entries.append(e)
+        tk.Button(r, text="Add", command=lambda idx=i: add_pages(idx), bg=GREEN, fg=TEXT, bd=0, padx=10, pady=4, font=("Segoe UI", 10, "bold"), cursor="hand2").pack(side="left")
+    c = card(f)
+    tk.Label(c, text="Add New Book", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 6))
+    r = tk.Frame(c, bg=CARD_BG)
+    r.pack(anchor="w", padx=14, pady=8)
+    tk.Label(r, text="Title:", font=("Segoe UI", 10), fg=TEXT, bg=CARD_BG).pack(side="left")
+    global new_book_title, new_book_pages
+    new_book_title = tk.Entry(r, width=25, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    new_book_title.pack(side="left", padx=6)
+    tk.Label(r, text="Pages:", font=("Segoe UI", 10), fg=TEXT, bg=CARD_BG).pack(side="left")
+    new_book_pages = tk.Entry(r, width=6, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    new_book_pages.pack(side="left", padx=6)
+    tk.Button(r, text="Add Book", command=add_book, bg=GREEN, fg=TEXT, bd=0, padx=10, pady=4, font=("Segoe UI", 10, "bold"), cursor="hand2").pack(side="left", padx=6)
+
+
+def add_pages(i):
+    try:
+        n = int(book_entries[i].get())
+    except:
+        return
+    data["books"][i]["read"] = min(data["books"][i]["read"] + n, data["books"][i]["total"])
+    save_data(data)
+    go("books")
+
+
+def add_book():
+    t = new_book_title.get().strip()
+    p = new_book_pages.get().strip()
+    if not t or not p:
+        return
+    try:
+        p = int(p)
+    except:
+        return
+    data["books"].append({"title": t, "total": p, "read": 0})
+    save_data(data)
+    go("books")
+
+
+def show_french():
+    f = make_scroll(content)
+    tk.Label(f, text="French Programme", font=("Segoe UI", 22, "bold"), fg=TEXT, bg=BG).pack(pady=20, padx=20, anchor="w")
+    c = tk.Frame(f, bg="#1a237e")
+    c.pack(fill="x", padx=20, pady=6)
+    tk.Label(c, text="Theme of the Year", font=("Segoe UI", 11), fg="#90CAF9", bg="#1a237e").pack(anchor="w", padx=14, pady=(10, 2))
+    tk.Label(c, text=data["french_theme"], font=("Segoe UI", 15, "bold"), fg="white", bg="#1a237e").pack(anchor="w", padx=14, pady=(0, 10))
+    c2 = card(f)
+    tk.Label(c2, text="Update theme:", font=("Segoe UI", 11, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 4))
+    r = tk.Frame(c2, bg=CARD_BG)
+    r.pack(anchor="w", padx=14, pady=10)
+    e = tk.Entry(r, width=40, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    e.pack(side="left", padx=6)
+    theme_entry_ref[0] = e
+    tk.Button(r, text="Save", command=save_theme, bg=GREEN, fg=TEXT, bd=0, padx=10, pady=4, font=("Segoe UI", 10, "bold"), cursor="hand2").pack(side="left")
+    c3 = card(f)
+    tk.Label(c3, text="Topics Covered", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=10)
+    for topic in data["french_topics"]:
+        done = topic in data["french_done"]
+        tk.Button(c3, text=("[x] " if done else "[ ] ") + topic, anchor="w", bg=GREEN if done else CARD_BG, fg="white" if done else TEXT, bd=0, font=("Segoe UI", 11), cursor="hand2", pady=4, command=lambda t=topic: toggle_topic(t)).pack(fill="x", padx=14, pady=2)
+    c4 = card(f)
+    tk.Label(c4, text="Add topic:", font=("Segoe UI", 11, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 4))
+    r2 = tk.Frame(c4, bg=CARD_BG)
+    r2.pack(anchor="w", padx=14, pady=10)
+    global new_topic_entry
+    new_topic_entry = tk.Entry(r2, width=30, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    new_topic_entry.pack(side="left", padx=6)
+    tk.Button(r2, text="Add", command=add_french_topic, bg=GREEN, fg=TEXT, bd=0, padx=10, pady=4, font=("Segoe UI", 10, "bold"), cursor="hand2").pack(side="left")
+
+
+def save_theme():
+    t = theme_entry_ref[0].get().strip()
+    if t:
+        data["french_theme"] = t
+        save_data(data)
+        go("french")
+
+
+def toggle_topic(t):
+    if t in data["french_done"]:
+        data["french_done"].remove(t)
+    else:
+        data["french_done"].append(t)
+    save_data(data)
+    go("french")
+
+
+def add_french_topic():
+    t = new_topic_entry.get().strip()
+    if t and t not in data["french_topics"]:
+        data["french_topics"].append(t)
+        save_data(data)
+        go("french")
+
+
+def show_money():
+    f = make_scroll(content)
+    tk.Label(f, text="Money Tracker (DH)", font=("Segoe UI", 22, "bold"), fg=GOLD, bg=BG).pack(pady=20, padx=20, anchor="w")
+    c = card(f)
+    bal = data["money"]["balance"]
+    color = GREEN if bal >= 0 else RED
+    tk.Label(c, text="Balance: " + str(bal) + " DH", font=("Segoe UI", 20, "bold"), fg=color, bg=CARD_BG).pack(anchor="w", padx=14, pady=12)
+    tk.Label(c, text="Monthly Budget: " + str(data["money"]["monthly_budget"]) + " DH", font=("Segoe UI", 11), fg=DIM, bg=CARD_BG).pack(anchor="w", padx=14, pady=(0, 4))
+    tk.Label(c, text="Savings: " + str(data["money"]["savings_current"]) + " / " + str(data["money"]["savings_goal"]) + " DH", font=("Segoe UI", 11), fg=ACCENT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(0, 12))
+
+    c2 = card(f)
+    tk.Label(c2, text="Add Income", font=("Segoe UI", 13, "bold"), fg=GREEN, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 6))
+    r = tk.Frame(c2, bg=CARD_BG)
+    r.pack(anchor="w", padx=14, pady=8)
+    tk.Label(r, text="Amount:", font=("Segoe UI", 10), fg=TEXT, bg=CARD_BG).pack(side="left")
+    global income_amount, income_reason
+    income_amount = tk.Entry(r, width=8, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    income_amount.pack(side="left", padx=6)
+    tk.Label(r, text="Reason:", font=("Segoe UI", 10), fg=TEXT, bg=CARD_BG).pack(side="left")
+    income_reason = tk.Entry(r, width=20, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    income_reason.pack(side="left", padx=6)
+    tk.Button(r, text="Add Income", command=add_income, bg=GREEN, fg=TEXT, bd=0, padx=10, pady=4, font=("Segoe UI", 10, "bold"), cursor="hand2").pack(side="left", padx=6)
+
+    c3 = card(f)
+    tk.Label(c3, text="Add Expense", font=("Segoe UI", 13, "bold"), fg=RED, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 6))
+    r2 = tk.Frame(c3, bg=CARD_BG)
+    r2.pack(anchor="w", padx=14, pady=8)
+    tk.Label(r2, text="Amount:", font=("Segoe UI", 10), fg=TEXT, bg=CARD_BG).pack(side="left")
+    global expense_amount, expense_reason
+    expense_amount = tk.Entry(r2, width=8, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    expense_amount.pack(side="left", padx=6)
+    tk.Label(r2, text="Category:", font=("Segoe UI", 10), fg=TEXT, bg=CARD_BG).pack(side="left")
+    global expense_cat
+    expense_cat = tk.StringVar()
+    expense_cat.set("Food")
+    om = tk.OptionMenu(r2, expense_cat, "Food", "Transport", "Books", "Gym", "Phone", "Entertainment", "Other")
+    om.configure(bg=DARK_BTN, fg=TEXT, activebackground=DARK_BTN, activeforeground=TEXT, font=("Segoe UI", 10), bd=0)
+    om.pack(side="left", padx=6)
+    tk.Label(r2, text="Note:", font=("Segoe UI", 10), fg=TEXT, bg=CARD_BG).pack(side="left")
+    expense_reason = tk.Entry(r2, width=15, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    expense_reason.pack(side="left", padx=6)
+    tk.Button(r2, text="Add Expense", command=add_expense, bg=RED, fg=TEXT, bd=0, padx=10, pady=4, font=("Segoe UI", 10, "bold"), cursor="hand2").pack(side="left", padx=6)
+
+    c4 = card(f)
+    tk.Label(c4, text="Update Budget / Savings Goal", font=("Segoe UI", 11, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 4))
+    r3 = tk.Frame(c4, bg=CARD_BG)
+    r3.pack(anchor="w", padx=14, pady=8)
+    tk.Label(r3, text="Budget:", font=("Segoe UI", 10), fg=TEXT, bg=CARD_BG).pack(side="left")
+    global budget_entry, savings_goal_entry
+    budget_entry = tk.Entry(r3, width=8, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    budget_entry.pack(side="left", padx=6)
+    tk.Label(r3, text="Savings Goal:", font=("Segoe UI", 10), fg=TEXT, bg=CARD_BG).pack(side="left")
+    savings_goal_entry = tk.Entry(r3, width=8, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    savings_goal_entry.pack(side="left", padx=6)
+    tk.Button(r3, text="Update", command=update_budget, bg=ACCENT, fg="black", bd=0, padx=10, pady=4, font=("Segoe UI", 10, "bold"), cursor="hand2").pack(side="left", padx=6)
+
+    c5 = card(f)
+    tk.Label(c5, text="Recent Transactions", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 6))
+    for tx in reversed(data["money"]["transactions"][-10:]):
+        color = GREEN if tx["type"] == "income" else RED
+        sign = "+" if tx["type"] == "income" else "-"
+        txt = sign + str(tx["amount"]) + " DH | " + tx.get("category", "") + " | " + tx.get("reason", "") + " | " + tx.get("date", "")
+        tk.Label(c5, text=txt, font=("Segoe UI", 10), fg=color, bg=CARD_BG).pack(anchor="w", padx=14, pady=2)
+    tk.Label(c5, text="", bg=CARD_BG).pack(pady=4)
+
+
+def add_income():
+    try:
+        amt = int(income_amount.get())
+    except:
+        return
+    reason = income_reason.get().strip() or "Allowance"
+    data["money"]["balance"] += amt
+    data["money"]["transactions"].append({"type": "income", "amount": amt, "category": "Income", "reason": reason, "date": str(date.today())})
+    save_data(data)
+    go("money")
+
+
+def add_expense():
+    try:
+        amt = int(expense_amount.get())
+    except:
+        return
+    cat = expense_cat.get()
+    reason = expense_reason.get().strip() or cat
+    data["money"]["balance"] -= amt
+    data["money"]["transactions"].append({"type": "expense", "amount": amt, "category": cat, "reason": reason, "date": str(date.today())})
+    save_data(data)
+    go("money")
+
+
+def update_budget():
+    try:
+        b = int(budget_entry.get())
+        data["money"]["monthly_budget"] = b
+    except:
+        pass
+    try:
+        s = int(savings_goal_entry.get())
+        data["money"]["savings_goal"] = s
+    except:
+        pass
+    save_data(data)
+    go("money")
+
+
+def show_journal():
+    f = make_scroll(content)
+    tk.Label(f, text="Daily Journal", font=("Segoe UI", 22, "bold"), fg=TEXT, bg=BG).pack(pady=20, padx=20, anchor="w")
+    c = card(f)
+    tk.Label(c, text="Write Today's Entry", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 6))
+    global journal_text
+    journal_text = tk.Text(c, height=6, width=60, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    journal_text.pack(padx=14, pady=6)
+    tk.Button(c, text="Save Entry", command=save_journal, bg=GREEN, fg=TEXT, bd=0, padx=14, pady=6, font=("Segoe UI", 11, "bold"), cursor="hand2").pack(pady=10)
+    c2 = card(f)
+    tk.Label(c2, text="Past Entries", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 6))
+    for entry in reversed(data["journal"][-10:]):
+        tk.Label(c2, text=entry.get("date", ""), font=("Segoe UI", 10, "bold"), fg=ACCENT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(6, 0))
+        tk.Label(c2, text=entry.get("text", ""), font=("Segoe UI", 10), fg=DIM, bg=CARD_BG, wraplength=600, justify="left").pack(anchor="w", padx=14, pady=(0, 6))
+    tk.Label(c2, text="", bg=CARD_BG).pack(pady=4)
+
+
+def save_journal():
+    text = journal_text.get("1.0", "end").strip()
+    if text:
+        data["journal"].append({"date": str(date.today()), "text": text})
+        save_data(data)
+        go("journal")
+
+
+def show_countdown():
+    f = make_scroll(content)
+    tk.Label(f, text="Concours Countdown", font=("Segoe UI", 22, "bold"), fg=GOLD, bg=BG).pack(pady=20, padx=20, anchor="w")
+    for name, dt in data["concours"].items():
+        c = card(f)
+        days = days_until(dt)
+        if days < 0:
+            color = DIM
+            status = "PASSED"
+        elif days < 30:
+            color = RED
+            status = str(days) + " DAYS LEFT"
+        elif days < 90:
+            color = ORANGE
+            status = str(days) + " DAYS LEFT"
+        else:
+            color = GREEN
+            status = str(days) + " DAYS LEFT"
+        tk.Label(c, text=name, font=("Segoe UI", 16, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 2))
+        tk.Label(c, text="Date: " + dt, font=("Segoe UI", 11), fg=DIM, bg=CARD_BG).pack(anchor="w", padx=14, pady=2)
+        tk.Label(c, text=status, font=("Segoe UI", 22, "bold"), fg=color, bg=CARD_BG).pack(anchor="w", padx=14, pady=(4, 12))
+
+    c2 = card(f)
+    tk.Label(c2, text="Edit Concours Dates (YYYY-MM-DD)", font=("Segoe UI", 11, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 6))
+    global concours_entries
+    concours_entries = {}
+    for name, dt in data["concours"].items():
+        r = tk.Frame(c2, bg=CARD_BG)
+        r.pack(anchor="w", padx=14, pady=4)
+        tk.Label(r, text=name + ":", font=("Segoe UI", 10), fg=TEXT, bg=CARD_BG).pack(side="left")
+        e = tk.Entry(r, width=12, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+        e.insert(0, dt)
+        e.pack(side="left", padx=6)
+        concours_entries[name] = e
+    tk.Button(c2, text="Save Dates", command=save_concours, bg=GREEN, fg=TEXT, bd=0, padx=14, pady=6, font=("Segoe UI", 11, "bold"), cursor="hand2").pack(pady=10)
+
+
+def save_concours():
+    for name, e in concours_entries.items():
+        val = e.get().strip()
+        if val:
+            data["concours"][name] = val
+    save_data(data)
+    go("countdown")
+
+
+def show_sleep():
+    f = make_scroll(content)
+    tk.Label(f, text="Sleep Tracker", font=("Segoe UI", 22, "bold"), fg=PURPLE, bg=BG).pack(pady=20, padx=20, anchor="w")
+    c = card(f)
+    tk.Label(c, text="Hours Slept Last Night", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=10)
+    tk.Label(c, text=str(data["sleep_today"]) + " hours", font=("Segoe UI", 28, "bold"), fg=PURPLE, bg=CARD_BG).pack(padx=14, pady=6)
+    r = tk.Frame(c, bg=CARD_BG)
+    r.pack(pady=10)
+    for h in [4, 5, 6, 7, 8, 9, 10]:
+        sel = data["sleep_today"] == h
+        tk.Button(r, text=str(h) + "h", command=lambda h=h: set_sleep(h), bg=PURPLE if sel else DARK_BTN, fg=TEXT, bd=0, padx=12, pady=6, font=("Segoe UI", 11, "bold"), cursor="hand2").pack(side="left", padx=4)
+    c2 = card(f)
+    tk.Label(c2, text="Recommendation: 7-8 hours for optimal brain performance", font=("Segoe UI", 10), fg=DIM, bg=CARD_BG).pack(padx=14, pady=12)
+
+
+def set_sleep(h):
+    data["sleep_today"] = h
+    save_data(data)
+    go("sleep")
+
+
+def show_water():
+    f = make_scroll(content)
+    tk.Label(f, text="Water Intake", font=("Segoe UI", 22, "bold"), fg=ACCENT, bg=BG).pack(pady=20, padx=20, anchor="w")
+    c = card(f)
+    tk.Label(c, text="Glasses Today", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=10)
+    goal = data.get("water_goal", 8)
+    current = data["water_today"]
+    color = GREEN if current >= goal else ACCENT
+    tk.Label(c, text=str(current) + " / " + str(goal), font=("Segoe UI", 34, "bold"), fg=color, bg=CARD_BG).pack(padx=14, pady=6)
+    r = tk.Frame(c, bg=CARD_BG)
+    r.pack(pady=10)
+    tk.Button(r, text="+ Add Glass", command=add_water, bg=ACCENT, fg="black", bd=0, padx=20, pady=8, font=("Segoe UI", 12, "bold"), cursor="hand2").pack(side="left", padx=10)
+    tk.Button(r, text="- Remove", command=remove_water, bg=DARK_BTN, fg=TEXT, bd=0, padx=20, pady=8, font=("Segoe UI", 12, "bold"), cursor="hand2").pack(side="left", padx=10)
+    tk.Button(r, text="Reset", command=reset_water, bg=RED, fg=TEXT, bd=0, padx=20, pady=8, font=("Segoe UI", 12, "bold"), cursor="hand2").pack(side="left", padx=10)
+
+
+def add_water():
+    data["water_today"] += 1
+    save_data(data)
+    go("water")
+
+
+def remove_water():
+    if data["water_today"] > 0:
+        data["water_today"] -= 1
+    save_data(data)
+    go("water")
+
+
+def reset_water():
+    data["water_today"] = 0
+    save_data(data)
+    go("water")
+
+
+def show_todo():
+    f = make_scroll(content)
+    tk.Label(f, text="Todo List", font=("Segoe UI", 22, "bold"), fg=TEXT, bg=BG).pack(pady=20, padx=20, anchor="w")
+    c = card(f)
+    tk.Label(c, text="Add Task", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 6))
+    r = tk.Frame(c, bg=CARD_BG)
+    r.pack(anchor="w", padx=14, pady=8)
+    global todo_entry
+    todo_entry = tk.Entry(r, width=40, bg="#2c2c38", fg=TEXT, insertbackground=TEXT, bd=0, font=("Segoe UI", 11))
+    todo_entry.pack(side="left", padx=6)
+    tk.Button(r, text="Add", command=add_todo, bg=GREEN, fg=TEXT, bd=0, padx=14, pady=6, font=("Segoe UI", 11, "bold"), cursor="hand2").pack(side="left", padx=6)
+    c2 = card(f)
+    tk.Label(c2, text="Tasks", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=(10, 6))
+    for i, task in enumerate(data["todos"]):
+        r2 = tk.Frame(c2, bg=CARD_BG)
+        r2.pack(fill="x", padx=14, pady=3)
+        done = task.get("done", False)
+        tk.Button(r2, text=("[x] " if done else "[ ] ") + task["text"], anchor="w", bg=GREEN if done else CARD_BG, fg="white" if done else TEXT, bd=0, font=("Segoe UI", 11), cursor="hand2", pady=4, command=lambda i=i: toggle_todo(i)).pack(side="left", fill="x", expand=True)
+        tk.Button(r2, text="X", command=lambda i=i: delete_todo(i), bg=RED, fg=TEXT, bd=0, padx=8, pady=4, font=("Segoe UI", 10, "bold"), cursor="hand2").pack(side="right")
+
+
+def add_todo():
+    t = todo_entry.get().strip()
+    if t:
+        data["todos"].append({"text": t, "done": False})
+        save_data(data)
+        go("todo")
+
+
+def toggle_todo(i):
+    data["todos"][i]["done"] = not data["todos"][i]["done"]
+    save_data(data)
+    go("todo")
+
+
+def delete_todo(i):
+    data["todos"].pop(i)
+    save_data(data)
+    go("todo")
+
+
+def show_weekly():
+    f = make_scroll(content)
+    tk.Label(f, text="Weekly Review", font=("Segoe UI", 22, "bold"), fg=TEXT, bg=BG).pack(pady=20, padx=20, anchor="w")
+    history = data.get("weekly_history", [])
+    if not history:
+        c = card(f)
+        tk.Label(c, text="No history yet. Come back tomorrow!", font=("Segoe UI", 12), fg=DIM, bg=CARD_BG).pack(padx=14, pady=20)
+        return
+    last7 = history[-7:]
+    c = card(f)
+    tk.Label(c, text="Last 7 Days Summary", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=10)
+    total_prayers = 0
+    total_study = 0
+    total_gym = 0
+    total_water = 0
+    total_sleep = 0
+    for day in last7:
+        total_prayers += day.get("prayers", 0)
+        total_study += day.get("study", 0)
+        total_gym += 1 if day.get("gym", False) else 0
+        total_water += day.get("water", 0)
+        total_sleep += day.get("sleep", 0)
+    n = len(last7)
+    tk.Label(c, text="Avg Prayers: " + str(round(total_prayers / n, 1)) + " / 5", font=("Segoe UI", 11), fg=GREEN, bg=CARD_BG).pack(anchor="w", padx=14, pady=2)
+    tk.Label(c, text="Avg Study: " + str(round(total_study / n)) + " min/day", font=("Segoe UI", 11), fg=ACCENT, bg=CARD_BG).pack(anchor="w", padx=14, pady=2)
+    tk.Label(c, text="Gym Days: " + str(total_gym) + " / " + str(n), font=("Segoe UI", 11), fg=ORANGE, bg=CARD_BG).pack(anchor="w", padx=14, pady=2)
+    tk.Label(c, text="Avg Water: " + str(round(total_water / n, 1)) + " glasses", font=("Segoe UI", 11), fg=ACCENT, bg=CARD_BG).pack(anchor="w", padx=14, pady=2)
+    tk.Label(c, text="Avg Sleep: " + str(round(total_sleep / n, 1)) + " hours", font=("Segoe UI", 11), fg=PURPLE, bg=CARD_BG).pack(anchor="w", padx=14, pady=2)
+    tk.Label(c, text="", bg=CARD_BG).pack(pady=4)
+
+    c2 = card(f)
+    tk.Label(c2, text="Daily Log", font=("Segoe UI", 13, "bold"), fg=TEXT, bg=CARD_BG).pack(anchor="w", padx=14, pady=10)
+    for day in reversed(last7):
+        gym_txt = "Yes" if day.get("gym", False) else "No"
+        txt = day.get("date", "") + " | Prayers: " + str(day.get("prayers", 0)) + " | Study: " + str(day.get("study", 0)) + "m | Gym: " + gym_txt + " | Water: " + str(day.get("water", 0)) + " | Sleep: " + str(day.get("sleep", 0)) + "h"
+        tk.Label(c2, text=txt, font=("Segoe UI", 9), fg=DIM, bg=CARD_BG).pack(anchor="w", padx=14, pady=2)
+    tk.Label(c2, text="", bg=CARD_BG).pack(pady=4)
+
+
+sidebar = tk.Frame(root, bg=SIDE_BG, width=180)
+sidebar.pack(side="left", fill="y")
+sidebar.pack_propagate(False)
+
+tk.Label(sidebar, text="PREPA MP", font=("Segoe UI", 16, "bold"), fg=ACCENT, bg=SIDE_BG).pack(pady=(20, 2), padx=12, anchor="w")
+tk.Label(sidebar, text=datetime.now().strftime("%A %d %b"), font=("Segoe UI", 8), fg=DIM, bg=SIDE_BG).pack(padx=12, pady=(0, 14), anchor="w")
+
+nav_buttons = {}
+for name, key in [("Dashboard", "dashboard"), ("Prayers", "prayers"), ("Study", "study"), ("Gym", "gym"), ("Books", "books"), ("French", "french"), ("Money", "money"), ("Journal", "journal"), ("Countdown", "countdown"), ("Sleep", "sleep"), ("Water", "water"), ("Todo", "todo"), ("Weekly", "weekly")]:
+    b = tk.Button(sidebar, text=name, anchor="w", bg=SIDE_BG, fg=TEXT, activebackground="#252533", activeforeground=ACCENT, bd=0, font=("Segoe UI", 10), cursor="hand2", padx=12, pady=5, command=lambda k=key: go(k))
+    b.pack(fill="x")
+    nav_buttons[key] = b
+
+score_label = tk.Label(sidebar, text="Score\n0%", font=("Segoe UI", 11, "bold"), fg=ACCENT, bg=SIDE_BG)
+score_label.pack(side="bottom", pady=20)
+
+content = tk.Frame(root, bg=BG)
+content.pack(side="right", fill="both", expand=True)
+
+go("dashboard")
+tick()
+root.mainloop()
